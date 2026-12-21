@@ -104,10 +104,13 @@
         const path = new URL(a.href, location.origin).pathname.replace(/^\//, "");
         const name = path.split("/")[1] || path;
         const text = li.textContent || "";
+        const timeEl = li.querySelector("relative-time[datetime]");
+        const updatedAt = timeEl ? Date.parse(timeEl.getAttribute("datetime") || "") || 0 : 0;
         return {
           name,
           lower: name.toLowerCase(),
           idx,
+          updatedAt,
           topics: pickAll(SEL.topic, li).map((t) => t.textContent.trim()),
           isPrivate: li.classList.contains("private") || /\bPrivate\b/.test(text),
           el: li
@@ -116,9 +119,9 @@
       .filter(Boolean);
   }
 
-  // Authoritative topics, because the page's tags are capped at seven per repo.
+  // Authoritative topics & push timestamps, because the page's tags are capped at seven per repo.
   async function loadTopics(owner, fresh = false) {
-    const key = `shelf:topics:${owner}`;
+    const key = `shelf:repos:${owner}`;
     if (!fresh) {
       try {
         const hit = JSON.parse(sessionStorage.getItem(key) || "null");
@@ -143,7 +146,10 @@
         if (!Array.isArray(batch)) return null;
         for (const r of batch) {
           if (String(r.owner?.login || "").toLowerCase() !== owner.toLowerCase()) continue;
-          map[String(r.name).toLowerCase()] = (r.topics || []).map(String);
+          map[String(r.name).toLowerCase()] = {
+            topics: (r.topics || []).map(String),
+            updatedAt: Date.parse(r.pushed_at || r.updated_at || "") || 0
+          };
         }
         if (batch.length < 100) break;
       }
@@ -157,6 +163,23 @@
     }
     return map;
   }
+
+  function applyRepoMeta(repos, metaMap) {
+    if (!metaMap) return;
+    repos.forEach((r) => {
+      const m = metaMap[r.lower];
+      if (!m) return;
+      if (Array.isArray(m)) {
+        r.topics = m;
+        return;
+      }
+      if (Array.isArray(m.topics)) r.topics = m.topics;
+      if (m.updatedAt > r.updatedAt) r.updatedAt = m.updatedAt;
+    });
+  }
+
+  const sortByRecent = (list) =>
+    [...list].sort((a, b) => b.updatedAt - a.updatedAt || a.idx - b.idx);
 
   // -------------------------------------------------------------- storage ---
 
@@ -316,9 +339,7 @@
       state.degraded = true;
       return false;
     }
-    state.repos.forEach((r) => {
-      r.topics = map[r.lower] || r.topics;
-    });
+    applyRepoMeta(state.repos, map);
     state.degraded = false;
     return true;
   }
@@ -378,27 +399,29 @@
     }
 
     const q = state.search.trim().toLowerCase();
-    const groups = state.folders.map((fo, i) => ({
-      key: `folder:${fo.name}`,
-      name: fo.name,
-      items: members(i),
-      isUnsorted: false
-    }));
-    const un = unsorted();
-    if (un.length) {
-      groups.push({ key: "__unsorted__", name: "Unsorted", items: un, isUnsorted: true });
-    }
+    const visibleGroups = state.folders
+      .map((fo, i) => {
+        const items = members(i);
+        const filtered = sortByRecent(q ? items.filter((r) => r.lower.includes(q)) : items);
+        const latestUpdate = filtered.reduce((max, r) => (r.updatedAt > max ? r.updatedAt : max), 0);
+        return {
+          key: `folder:${fo.name}`,
+          name: fo.name,
+          origIdx: i,
+          filtered,
+          latestUpdate
+        };
+      })
+      .filter((g) => !q || g.filtered.length > 0)
+      .sort((a, b) => b.latestUpdate - a.latestUpdate || a.origIdx - b.origIdx);
 
-    const visibleGroups = groups
-      .map((g) => ({
-        ...g,
-        filtered: q ? g.items.filter((r) => r.lower.includes(q)) : g.items
-      }))
-      .filter((g) => !q || g.filtered.length > 0);
+    const looseRepos = sortByRecent(
+      q ? unsorted().filter((r) => r.lower.includes(q)) : unsorted()
+    );
 
     tree.innerHTML = "";
 
-    if (!visibleGroups.length) {
+    if (!visibleGroups.length && !looseRepos.length) {
       const empty = document.createElement("p");
       empty.className = "shelf-tree-empty";
       empty.textContent = "No matching repositories.";
@@ -414,7 +437,7 @@
         : "";
 
       const section = document.createElement("section");
-      section.className = `shelf-folder${isOpen ? " is-open" : ""}${g.isUnsorted ? " is-unsorted" : ""}`;
+      section.className = `shelf-folder${isOpen ? " is-open" : ""}`;
 
       const head = document.createElement("button");
       head.type = "button";
@@ -458,6 +481,18 @@
 
       tree.appendChild(section);
     });
+
+    if (looseRepos.length) {
+      const looseList = document.createElement("ul");
+      looseList.className = "shelf-loose-list";
+      looseRepos.forEach((r) => {
+        const clone = r.el.cloneNode(true);
+        clone.querySelector(".shelf-tick")?.remove();
+        clone.style.removeProperty("display");
+        looseList.appendChild(clone);
+      });
+      tree.appendChild(looseList);
+    }
   }
 
   // While a folder is being edited every repo is listed, because the ticks
@@ -485,7 +520,7 @@
   function arrange(f) {
     const ul = state.repos[0]?.el.parentElement;
     if (!ul) return;
-    const ordered = [...state.repos].sort((a, b) => a.idx - b.idx);
+    const ordered = sortByRecent(state.repos);
     const list = f
       ? [...ordered.filter((r) => isMember(f, r)), ...ordered.filter((r) => !isMember(f, r))]
       : ordered;
@@ -770,11 +805,7 @@
       const isOwner = Boolean(viewer && viewer.toLowerCase() === owner.toLowerCase());
 
       const [topicMap, folders] = await Promise.all([loadTopics(owner), loadFolders(owner, isOwner)]);
-      if (topicMap) {
-        repos.forEach((r) => {
-          if (topicMap[r.lower]) r.topics = topicMap[r.lower];
-        });
-      }
+      applyRepoMeta(repos, topicMap);
 
       const same = state.owner === owner;
       state = {

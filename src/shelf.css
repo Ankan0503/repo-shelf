@@ -320,10 +320,6 @@ label.shelf-tick .shelf-auto {
   color: var(--fgColor-accent, var(--color-accent-fg, #0969da));
 }
 
-#shelf-tree .shelf-folder.is-unsorted .shelf-dir {
-  color: var(--fgColor-muted, var(--color-fg-muted, #59636e));
-}
-
 #shelf-tree .shelf-folder-name {
   flex: 1;
   min-width: 0;
@@ -376,4 +372,11 @@ label.shelf-tick .shelf-auto {
   padding: 12px 14px;
   font-size: 13px;
   color: var(--fgColor-muted, var(--color-fg-muted, #59636e));
+}
+
+#shelf-tree .shelf-loose-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--borderColor-default, var(--color-border-default, #d1d9e0));
 }
