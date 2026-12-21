@@ -179,12 +179,19 @@
   }
 
   const PREFS_KEY = "shelf:prefs";
-  const DEFAULT_PREFS = { maxVisible: 5, sortFolders: true };
+  const SORT_MODES = ["recent", "name", "custom"];
+  const DEFAULT_PREFS = { maxVisible: 5, sortMode: "recent" };
 
   function clampMaxVisible(n) {
     const num = Number(n);
     if (!Number.isFinite(num)) return DEFAULT_PREFS.maxVisible;
     return Math.max(1, Math.min(50, Math.round(num)));
+  }
+
+  function normalizeSortMode(mode, legacySortFolders) {
+    if (SORT_MODES.includes(mode)) return mode;
+    if (typeof legacySortFolders === "boolean") return legacySortFolders ? "recent" : "custom";
+    return DEFAULT_PREFS.sortMode;
   }
 
   async function loadPrefs() {
@@ -193,7 +200,7 @@
       const p = got[PREFS_KEY] || {};
       return {
         maxVisible: clampMaxVisible(p.maxVisible),
-        sortFolders: typeof p.sortFolders === "boolean" ? p.sortFolders : DEFAULT_PREFS.sortFolders
+        sortMode: normalizeSortMode(p.sortMode, p.sortFolders)
       };
     } catch {
       return { ...DEFAULT_PREFS };
@@ -203,7 +210,7 @@
   async function savePrefs() {
     try {
       await chrome.storage.local.set({
-        [PREFS_KEY]: { maxVisible: state.maxVisible, sortFolders: state.sortFolders }
+        [PREFS_KEY]: { maxVisible: state.maxVisible, sortMode: state.sortMode }
       });
     } catch {
       /* ignore storage errors */
@@ -213,19 +220,55 @@
   const sortByRecent = (list) =>
     [...list].sort((a, b) => b.updatedAt - a.updatedAt || a.idx - b.idx);
 
+  function sortRepos(list) {
+    if (state.sortMode === "recent") return sortByRecent(list);
+    if (state.sortMode === "name") {
+      return [...list].sort((a, b) => a.lower.localeCompare(b.lower) || a.idx - b.idx);
+    }
+    return [...list].sort((a, b) => a.idx - b.idx);
+  }
+
   function orderedFolders(query = "") {
     const q = query.trim().toLowerCase();
     const mapped = state.folders.map((fo, i) => {
       const items = members(i);
       const raw = q ? items.filter((r) => r.lower.includes(q)) : items;
-      const filtered = state.sortFolders ? sortByRecent(raw) : [...raw].sort((a, b) => a.idx - b.idx);
+      const filtered = sortRepos(raw);
       const latestUpdate = filtered.reduce((max, r) => (r.updatedAt > max ? r.updatedAt : max), 0);
       return { fo, i, key: `folder:${fo.name}`, name: fo.name, filtered, latestUpdate };
     });
-    if (state.sortFolders) {
+    if (state.sortMode === "recent") {
       mapped.sort((a, b) => b.latestUpdate - a.latestUpdate || a.i - b.i);
+    } else if (state.sortMode === "name") {
+      mapped.sort((a, b) => a.name.localeCompare(b.name) || a.i - b.i);
     }
     return mapped;
+  }
+
+  function moveFolder(fromIdx, toIdx) {
+    if (
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= state.folders.length ||
+      toIdx >= state.folders.length
+    ) {
+      return;
+    }
+    const activeName = isFolderId(state.active) ? state.folders[Number(state.active)]?.name : null;
+    const [moved] = state.folders.splice(fromIdx, 1);
+    state.folders.splice(toIdx, 0, moved);
+    if (activeName) {
+      const nextIdx = state.folders.findIndex((f) => f.name === activeName);
+      state.active = nextIdx >= 0 ? String(nextIdx) : "all";
+    }
+    // Optimistic instant update so reordering never lags behind network saves.
+    const prevFlash = state.flash;
+    render();
+    applyFilter(true);
+    saveFolders().then(() => {
+      if (state.flash !== prevFlash) render();
+    });
   }
 
   function applyScrollCap(el, itemCount, rowHeight, gap = 0) {
@@ -421,8 +464,12 @@
     loggingIn: false,
     expanded: new Set(),
     maxVisible: DEFAULT_PREFS.maxVisible,
-    sortFolders: DEFAULT_PREFS.sortFolders
+    sortMode: DEFAULT_PREFS.sortMode
   };
+
+  const ICON_GRIP =
+    '<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true">' +
+    '<path d="M10 13a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm0-4a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm-4 4a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm5-9a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM7 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM6 5a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/></svg>';
 
   const ICON_CHEVRON =
     '<svg class="shelf-chevron" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">' +
@@ -462,7 +509,7 @@
     const q = state.search.trim().toLowerCase();
     const visibleGroups = orderedFolders(q).filter((g) => !q || g.filtered.length > 0);
     const rawLoose = q ? unsorted().filter((r) => r.lower.includes(q)) : unsorted();
-    const looseRepos = state.sortFolders ? sortByRecent(rawLoose) : [...rawLoose].sort((a, b) => a.idx - b.idx);
+    const looseRepos = sortRepos(rawLoose);
 
     tree.innerHTML = "";
 
@@ -576,9 +623,7 @@
   function arrange(f) {
     const ul = state.repos[0]?.el.parentElement;
     if (!ul) return;
-    const ordered = state.sortFolders
-      ? sortByRecent(state.repos)
-      : [...state.repos].sort((a, b) => a.idx - b.idx);
+    const ordered = sortRepos(state.repos);
     const list = f
       ? [...ordered.filter((r) => isMember(f, r)), ...ordered.filter((r) => !isMember(f, r))]
       : ordered;
@@ -634,12 +679,23 @@
       anchor.parentElement.insertBefore(side, anchor);
     }
 
+    const ownerView = isOwnerView();
+    const canReorder = ownerView && state.sortMode === "custom";
     const lock = (list) => {
       const p = list.filter((r) => r.isPrivate).length;
       return p ? `<i title="${p} private — invisible to anyone else">${p}🔒</i>` : "";
     };
-    const row = (id, label, list, deletable) => `
-      <li>
+    const row = (id, label, list, deletable) => {
+      const reorderable = deletable && canReorder;
+      return `
+      <li${reorderable ? ` class="is-reorderable" data-folder-idx="${id}"` : ""}>
+        ${
+          reorderable
+            ? `<span class="shelf-grip" role="button" tabindex="0" data-grip="${id}" title="Drag to reorder (or press ↑/↓)" aria-label="Reorder ${esc(
+                label
+              )}">${ICON_GRIP}</span>`
+            : ""
+        }
         <button class="shelf-item${state.active === id ? " is-active" : ""}" data-id="${id}">
           <span>${esc(label)}</span><em>${lock(list)}${list.length}</em>
         </button>
@@ -649,22 +705,20 @@
             : ""
         }
       </li>`;
+    };
 
     const f = editingFolder();
-    const ownerView = isOwnerView();
     const configured = Boolean(apiBase());
     const published = canPublish();
     const sortedFolders = orderedFolders();
+    const sortLabel =
+      state.sortMode === "recent" ? "recent" : state.sortMode === "name" ? "name" : "custom";
 
     side.innerHTML = `
       <div class="shelf-head">
         <span>Folders${ownerView ? "" : ` <small class="shelf-owner">by @${esc(state.owner)}</small>`}</span>
         <span class="shelf-btns">
-          <button class="shelf-mode${state.sortFolders ? " is-on" : ""}" data-sort title="${
-            state.sortFolders
-              ? "Sorting folders by most recent update — click to turn off"
-              : "Folder sorting is off — click to sort by most recent update"
-          }">sort: ${state.sortFolders ? "on" : "off"}</button>
+          <button class="shelf-mode is-on" data-sort title="Folder sorting: ${sortLabel} — click to cycle (recent → name → custom)">sort: ${sortLabel}</button>
           <button class="shelf-mode" data-sync title="Fetch repo topics again, so newly added topics are matched"${
             state.syncing ? " disabled" : ""
           }>${state.syncing ? "syncing…" : "sync"}</button>
@@ -709,15 +763,34 @@
                  <input type="number" data-max-visible min="1" max="50" value="${state.maxVisible}"
                         aria-label="Visible folders before scrolling">
                </label>
-               <label class="shelf-pref">
-                 <input type="checkbox" data-sort-check${state.sortFolders ? " checked" : ""}>
-                 <span>Sort folders by recent update</span>
-               </label>
+               <div class="shelf-sort-radios" role="radiogroup" aria-label="Sort folders by">
+                 <span class="shelf-sort-label">Sort:</span>
+                 <label class="shelf-pref">
+                   <input type="radio" name="shelf-sort-mode" value="name"${
+                     state.sortMode === "name" ? " checked" : ""
+                   }>
+                   <span>Name</span>
+                 </label>
+                 <label class="shelf-pref">
+                   <input type="radio" name="shelf-sort-mode" value="recent"${
+                     state.sortMode === "recent" ? " checked" : ""
+                   }>
+                   <span>Recent update</span>
+                 </label>
+                 <label class="shelf-pref">
+                   <input type="radio" name="shelf-sort-mode" value="custom"${
+                     state.sortMode === "custom" ? " checked" : ""
+                   }>
+                   <span>Custom</span>
+                 </label>
+               </div>
              </div>
              <p class="shelf-note">${
                f
                  ? `Every repository is listed, those in <b>${esc(f.name)}</b> first. ` +
                    `Repos tagged <code>${esc(f.name)}</code> join on their own — untick to keep one out.`
+                 : state.sortMode === "custom"
+                 ? "Drag the <b>⋮⋮</b> handle beside any folder above to set your custom order."
                  : "Names match repo topics exactly, so use lowercase and hyphens, " +
                    "like <code>sih-2026</code>. Pick a folder to tick repos into it."
              }</p>
@@ -751,21 +824,149 @@
       const firstRow = folderListEl.querySelector("li");
       const rowH = firstRow ? firstRow.offsetHeight : 28;
       applyScrollCap(folderListEl, sortedFolders.length, rowH, 0);
+
+      if (canReorder) {
+        const rows = [...folderListEl.querySelectorAll("li.is-reorderable")];
+        const clearDrop = () =>
+          rows.forEach((el) => el.classList.remove("is-drop-before", "is-drop-after"));
+
+        rows.forEach((li) => {
+          const idx = Number(li.dataset.folderIdx);
+          const grip = li.querySelector(".shelf-grip");
+          if (!grip) return;
+
+          grip.addEventListener("pointerdown", (downEvt) => {
+            if (downEvt.button !== 0) return;
+            downEvt.preventDefault();
+            downEvt.stopPropagation();
+
+            const startY = downEvt.clientY;
+            const startScroll = folderListEl.scrollTop;
+            let dropTo = idx;
+            let scrollTimer = null;
+            let lastY = startY;
+
+            li.classList.add("is-dragging");
+            document.body.classList.add("shelf-reordering");
+            try {
+              grip.setPointerCapture(downEvt.pointerId);
+            } catch {
+              /* ignore capture failures */
+            }
+
+            const updatePosition = (clientY) => {
+              lastY = clientY;
+              const dy = clientY - startY + (folderListEl.scrollTop - startScroll);
+              li.style.transform = `translateY(${dy}px)`;
+
+              clearDrop();
+              // Compute insertion index directly from row midpoints (no dragleave flicker).
+              let insertAt = rows.length;
+              for (let r = 0; r < rows.length; r++) {
+                if (rows[r] === li) continue;
+                const rect = rows[r].getBoundingClientRect();
+                if (clientY < rect.top + rect.height / 2) {
+                  insertAt = r;
+                  break;
+                }
+              }
+
+              let targetIdx = insertAt;
+              if (idx < targetIdx) targetIdx -= 1;
+              dropTo = targetIdx;
+
+              if (dropTo !== idx) {
+                if (insertAt < rows.length) {
+                  const targetRow = rows[insertAt];
+                  if (targetRow !== li) targetRow.classList.add("is-drop-before");
+                } else {
+                  const lastOther = [...rows].reverse().find((r) => r !== li);
+                  lastOther?.classList.add("is-drop-after");
+                }
+              }
+            };
+
+            const tickScroll = () => {
+              if (!folderListEl.classList.contains("is-scroll")) return;
+              const box = folderListEl.getBoundingClientRect();
+              const edge = 28;
+              let delta = 0;
+              if (lastY < box.top + edge) delta = -6;
+              else if (lastY > box.bottom - edge) delta = 6;
+              if (delta) {
+                folderListEl.scrollTop += delta;
+                updatePosition(lastY);
+              }
+            };
+
+            const onMove = (e) => {
+              updatePosition(e.clientY);
+              if (!scrollTimer && folderListEl.classList.contains("is-scroll")) {
+                scrollTimer = setInterval(tickScroll, 16);
+              }
+            };
+
+            const finish = () => {
+              if (scrollTimer) {
+                clearInterval(scrollTimer);
+                scrollTimer = null;
+              }
+              grip.removeEventListener("pointermove", onMove);
+              grip.removeEventListener("pointerup", finish);
+              grip.removeEventListener("pointercancel", finish);
+              li.classList.remove("is-dragging");
+              li.style.removeProperty("transform");
+              document.body.classList.remove("shelf-reordering");
+              clearDrop();
+              try {
+                if (grip.hasPointerCapture(downEvt.pointerId)) {
+                  grip.releasePointerCapture(downEvt.pointerId);
+                }
+              } catch {
+                /* ignore release failures */
+              }
+              if (dropTo !== idx) {
+                moveFolder(idx, dropTo);
+              }
+            };
+
+            grip.addEventListener("pointermove", onMove);
+            grip.addEventListener("pointerup", finish);
+            grip.addEventListener("pointercancel", finish);
+          });
+
+          grip.addEventListener("keydown", (e) => {
+            if (e.key === "ArrowUp" && idx > 0) {
+              e.preventDefault();
+              moveFolder(idx, idx - 1);
+              side.querySelector(`[data-grip="${idx - 1}"]`)?.focus();
+            } else if (e.key === "ArrowDown" && idx < state.folders.length - 1) {
+              e.preventDefault();
+              moveFolder(idx, idx + 1);
+              side.querySelector(`[data-grip="${idx + 1}"]`)?.focus();
+            }
+          });
+        });
+      }
     }
 
     side.querySelector("[data-sort]").addEventListener("click", async () => {
-      state.sortFolders = !state.sortFolders;
+      const next = SORT_MODES[(SORT_MODES.indexOf(state.sortMode) + 1) % SORT_MODES.length];
+      state.sortMode = next;
       await savePrefs();
       render();
       applyFilter(true);
     });
 
-    side.querySelector("[data-sort-check]")?.addEventListener("change", async (e) => {
-      state.sortFolders = Boolean(e.target.checked);
-      await savePrefs();
-      render();
-      applyFilter(true);
-    });
+    side.querySelectorAll('input[name="shelf-sort-mode"]').forEach((radio) =>
+      radio.addEventListener("change", async (e) => {
+        if (!e.target.checked) return;
+        state.sortMode = normalizeSortMode(e.target.value);
+        await savePrefs();
+        render();
+        applyFilter(true);
+      })
+    );
 
     side.querySelector("[data-max-visible]")?.addEventListener("change", async (e) => {
       const next = clampMaxVisible(e.target.value);
@@ -932,7 +1133,7 @@
         repos,
         folders,
         maxVisible: prefs.maxVisible,
-        sortFolders: prefs.sortFolders,
+        sortMode: prefs.sortMode,
         degraded: !topicMap,
         editing: isOwner && same ? state.editing : false,
         active: same ? state.active : "all",

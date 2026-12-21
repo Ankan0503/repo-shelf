@@ -299,8 +299,61 @@ label.shelf-tick .shelf-auto {
   background: var(--bgColor-muted, var(--color-canvas-subtle, #f6f8fa));
   color: var(--fgColor-default, var(--color-fg-default, #1f2328));
 }
-#shelf-side .shelf-pref input[type="checkbox"] {
+#shelf-side .shelf-pref input[type="checkbox"],
+#shelf-side .shelf-pref input[type="radio"] {
   margin: 0;
+}
+#shelf-side .shelf-sort-radios {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+#shelf-side .shelf-sort-label {
+  font-weight: 600;
+  color: var(--fgColor-default, var(--color-fg-default, #1f2328));
+}
+#shelf-side .shelf-grip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 22px;
+  border-radius: 4px;
+  color: var(--fgColor-muted, var(--color-fg-muted, #59636e));
+  cursor: grab;
+  opacity: 0.7;
+  user-select: none;
+  touch-action: none;
+}
+#shelf-side .shelf-grip:hover,
+#shelf-side .shelf-grip:focus-visible {
+  opacity: 1;
+  background: var(--bgColor-neutral-muted, var(--color-neutral-muted, #eaeef2));
+  color: var(--fgColor-default, var(--color-fg-default, #1f2328));
+  outline: none;
+}
+#shelf-side .shelf-grip:active {
+  cursor: grabbing;
+}
+body.shelf-reordering {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+#shelf-side .shelf-list li.is-dragging {
+  position: relative;
+  z-index: 2;
+  opacity: 0.92;
+  border-radius: 6px;
+  background: var(--bgColor-default, var(--color-canvas-default, #ffffff));
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+#shelf-side .shelf-list li.is-drop-before {
+  box-shadow: inset 0 2px 0 var(--borderColor-accent-emphasis, var(--color-accent-emphasis, #0969da));
+}
+#shelf-side .shelf-list li.is-drop-after {
+  box-shadow: inset 0 -2px 0 var(--borderColor-accent-emphasis, var(--color-accent-emphasis, #0969da));
 }
 #shelf-side .shelf-owner {
   font-weight: 400;
