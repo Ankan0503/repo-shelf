@@ -50,6 +50,45 @@
 
   // ------------------------------------------------------------------ page ---
 
+  const pageUser = () =>
+    document.querySelector('meta[name="user-login"]')?.getAttribute("content")?.trim() || null;
+
+  const apiBase = () => {
+    const base = globalThis.SHELF_CONFIG?.API_BASE;
+    return typeof base === "string" && base.startsWith("https://") && !base.includes("REPLACE_WITH_")
+      ? base.replace(/\/+$/, "")
+      : null;
+  };
+
+  function isOwnerView() {
+    if (!state.owner) return false;
+    const viewer = state.auth?.login || pageUser();
+    return Boolean(viewer && viewer.toLowerCase() === state.owner.toLowerCase());
+  }
+
+  function canPublish() {
+    return Boolean(
+      apiBase() &&
+        state.auth?.token &&
+        state.auth?.login &&
+        state.owner &&
+        state.auth.login.toLowerCase() === state.owner.toLowerCase()
+    );
+  }
+
+  function sendBg(msg) {
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage(msg, (res) => {
+          if (chrome.runtime.lastError) resolve({ ok: false, error: chrome.runtime.lastError.message });
+          else resolve(res || { ok: false });
+        });
+      } catch (err) {
+        resolve({ ok: false, error: err.message });
+      }
+    });
+  }
+
   function profileOwner() {
     const m = location.pathname.match(/^\/([^/]+)\/?$/);
     if (!m) return null;
@@ -132,7 +171,7 @@
         }
       : null;
 
-  async function loadFolders(owner) {
+  async function loadLocalFolders(owner) {
     try {
       // Drafts from earlier versions are dropped so nothing old resurfaces.
       chrome.storage.local.remove(`shelf:draft:${owner.toLowerCase()}`).catch(() => {});
@@ -144,11 +183,77 @@
     }
   }
 
+  async function loadRemoteFolders(owner) {
+    const base = apiBase();
+    if (!base) return null;
+    try {
+      const res = await fetch(`${base}/folders/${encodeURIComponent(owner)}`, {
+        cache: "no-cache",
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return Array.isArray(data?.folders) ? data.folders.map(clean).filter(Boolean) : [];
+    } catch {
+      return null;
+    }
+  }
+
+  async function loadFolders(owner, isOwner) {
+    const remote = await loadRemoteFolders(owner);
+    if (!isOwner) {
+      return remote || [];
+    }
+    const local = await loadLocalFolders(owner);
+    if (remote && remote.length > 0) {
+      try {
+        await chrome.storage.local.set({ [storeKey(owner)]: remote });
+      } catch {
+        /* ignore local cache write errors */
+      }
+      return remote;
+    }
+    return local;
+  }
+
+  async function publishFolders() {
+    const base = apiBase();
+    if (!base || !canPublish()) return { ok: false, skipped: true };
+    try {
+      const res = await fetch(`${base}/folders/${encodeURIComponent(state.owner)}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${state.auth.token}`,
+        },
+        body: JSON.stringify({ folders: state.folders }),
+      });
+      if (res.status === 401) {
+        state.auth = null;
+        await sendBg({ type: "SHELF_LOGOUT" });
+        return { ok: false, error: "GitHub session expired — sign in again to publish." };
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { ok: false, error: data.error || "Failed to publish folders." };
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Could not reach the Repo Shelf server." };
+    }
+  }
+
   async function saveFolders() {
     try {
       await chrome.storage.local.set({ [storeKey(state.owner)]: state.folders });
     } catch {
       state.flash = "Couldn't save to extension storage. Your change will be lost on reload.";
+      return;
+    }
+    if (canPublish()) {
+      const pub = await publishFolders();
+      if (!pub.ok && !pub.skipped) {
+        state.flash = pub.error;
+      }
     }
   }
 
@@ -222,6 +327,7 @@
 
   let state = {
     owner: null,
+    auth: null,
     repos: [],
     folders: [],
     active: "all",
@@ -231,7 +337,8 @@
     degraded: false,
     flash: "",
     error: "",
-    syncing: false
+    syncing: false,
+    loggingIn: false
   };
 
   // While a folder is being edited every repo is listed, because the ticks
@@ -331,15 +438,18 @@
       </li>`;
 
     const f = editingFolder();
+    const ownerView = isOwnerView();
+    const configured = Boolean(apiBase());
+    const published = canPublish();
 
     side.innerHTML = `
       <div class="shelf-head">
-        <span>Folders</span>
+        <span>Folders${ownerView ? "" : ` <small class="shelf-owner">by @${esc(state.owner)}</small>`}</span>
         <span class="shelf-btns">
           <button class="shelf-mode" data-sync title="Fetch repo topics again, so newly added topics are matched"${
             state.syncing ? " disabled" : ""
           }>${state.syncing ? "syncing…" : "sync"}</button>
-          <button class="shelf-mode" data-mode>${state.editing ? "done" : "edit"}</button>
+          ${ownerView ? `<button class="shelf-mode" data-mode>${state.editing ? "done" : "edit"}</button>` : ""}
         </span>
       </div>
       <input class="shelf-search" type="search" placeholder="Search repositories…"
@@ -352,12 +462,14 @@
       ${
         state.folders.length
           ? ""
-          : `<p class="shelf-empty">No folders yet.${
-              state.editing ? "" : " Click <b>edit</b> to make one."
+          : `<p class="shelf-empty">${
+              ownerView
+                ? `No folders yet.${state.editing ? "" : " Click <b>edit</b> to make one."}`
+                : `@${esc(state.owner)} hasn't published any folders yet.`
             }</p>`
       }
       ${
-        state.editing
+        ownerView && state.editing
           ? `<form class="shelf-new">
                <input placeholder="folder-name" maxlength="${NAME_MAX}" value="${esc(state.newName)}"
                       spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="New folder name">
@@ -371,9 +483,23 @@
                  : "Names match repo topics exactly, so use lowercase and hyphens, " +
                    "like <code>sih-2026</code>. Pick a folder to tick repos into it."
              }</p>
+             <div class="shelf-actions">
+               ${state.folders.length ? `<button data-copy>Copy config</button>` : ""}
+               ${
+                 configured
+                   ? published
+                     ? `<button data-logout title="Signed in as @${esc(state.auth.login)}">Sign out (@${esc(
+                         state.auth.login
+                       )})</button>`
+                     : `<button data-login${state.loggingIn ? " disabled" : ""}>${
+                         state.loggingIn ? "Signing in…" : "Sign in to publish"
+                       }</button>`
+                   : ""
+               }
+             </div>
              ${
-               state.folders.length
-                 ? `<div class="shelf-actions"><button data-copy>Copy config</button></div>`
+               configured && !published
+                 ? `<p class="shelf-note">Saved locally. Sign in with GitHub so others using Repo Shelf can see your folders.</p>`
                  : ""
              }`
           : state.degraded
@@ -407,12 +533,40 @@
       applyFilter(true);
     });
 
-    side.querySelector("[data-mode]").addEventListener("click", () => {
+    side.querySelector("[data-mode]")?.addEventListener("click", () => {
       state.editing = !state.editing;
       state.error = "";
       state.flash = "";
       render();
       applyFilter(true);
+    });
+
+    side.querySelector("[data-login]")?.addEventListener("click", async () => {
+      state.loggingIn = true;
+      state.flash = "";
+      render();
+      const res = await sendBg({ type: "SHELF_LOGIN" });
+      state.loggingIn = false;
+      if (!res.ok || !res.auth) {
+        state.flash = res.error || "GitHub sign-in failed.";
+        render();
+        return;
+      }
+      state.auth = res.auth;
+      if (canPublish()) {
+        const pub = await publishFolders();
+        state.flash = pub.ok ? `Signed in as @${res.auth.login} and published.` : pub.error;
+      } else {
+        state.flash = `Signed in as @${res.auth.login} (only @${state.owner} can publish here).`;
+      }
+      render();
+    });
+
+    side.querySelector("[data-logout]")?.addEventListener("click", async () => {
+      await sendBg({ type: "SHELF_LOGOUT" });
+      state.auth = null;
+      state.flash = "Signed out.";
+      render();
     });
 
     side.querySelector(".shelf-search").addEventListener("input", (e) => {
@@ -489,7 +643,12 @@
       const repos = readRepos();
       if (!repos.length) return;
 
-      const [topicMap, folders] = await Promise.all([loadTopics(owner), loadFolders(owner)]);
+      const authRes = await sendBg({ type: "SHELF_GET_AUTH" });
+      const auth = authRes.ok ? authRes.auth : null;
+      const viewer = auth?.login || pageUser();
+      const isOwner = Boolean(viewer && viewer.toLowerCase() === owner.toLowerCase());
+
+      const [topicMap, folders] = await Promise.all([loadTopics(owner), loadFolders(owner, isOwner)]);
       if (topicMap) {
         repos.forEach((r) => {
           if (topicMap[r.lower]) r.topics = topicMap[r.lower];
@@ -500,10 +659,11 @@
       state = {
         ...state,
         owner,
+        auth,
         repos,
         folders,
         degraded: !topicMap,
-        editing: same ? state.editing : false,
+        editing: isOwner && same ? state.editing : false,
         active: same ? state.active : "all",
         search: same ? state.search : "",
         flash: "",

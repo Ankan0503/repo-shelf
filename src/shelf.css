@@ -254,3 +254,10 @@ label.shelf-tick .shelf-auto {
   opacity: 0.6;
   cursor: default;
 }
+#shelf-side .shelf-owner {
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 11px;
+  opacity: 0.75;
+}

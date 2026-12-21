@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Repo Shelf \u2014 folders for GitHub repositories",
   "version": "0.2.0",
-  "description": "Your own folders on the GitHub repositories tab. Folders are named after topics, so tagged repos file themselves; tick or untick anything by hand.",
+  "description": "Your own folders on the GitHub repositories tab. Folders use topics so repos file themselves; tick or untick anything by hand.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -11,14 +11,19 @@
   },
   "host_permissions": [
     "https://github.com/*",
-    "https://api.github.com/*"
+    "https://api.github.com/*",
+    "https://*.workers.dev/*"
   ],
+  "background": {
+    "service_worker": "src/background.js"
+  },
   "content_scripts": [
     {
       "matches": [
         "https://github.com/*"
       ],
       "js": [
+        "src/config.js",
         "src/shelf.js"
       ],
       "css": [
@@ -29,6 +34,7 @@
   ],
   "permissions": [
     "clipboardWrite",
+    "identity",
     "storage"
   ]
 }

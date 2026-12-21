@@ -1,0 +1,10 @@
+name = "repo-shelf-api"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+GITHUB_CLIENT_ID = "REPLACE_WITH_GITHUB_CLIENT_ID"
+
+[[kv_namespaces]]
+binding = "SHELF_KV"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
