@@ -3,8 +3,8 @@ main = "src/index.js"
 compatibility_date = "2025-01-01"
 
 [vars]
-GITHUB_CLIENT_ID = "REPLACE_WITH_GITHUB_CLIENT_ID"
+GITHUB_CLIENT_ID = "Ov23liUPgKSzxybspxjj"
 
 [[kv_namespaces]]
 binding = "SHELF_KV"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+id = "2ca754ddb7d644d8bf0b5790918fbb15"

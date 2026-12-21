@@ -3,7 +3,7 @@
 
 globalThis.SHELF_CONFIG = {
   // Example: "https://repo-shelf-api.yourname.workers.dev"
-  API_BASE: "https://REPLACE_WITH_YOUR_WORKER.workers.dev",
+  API_BASE: "https://repo-shelf-api.ankangiri05.workers.dev",
   // Public GitHub OAuth App Client ID (never put client_secret here)
-  GITHUB_CLIENT_ID: "REPLACE_WITH_GITHUB_CLIENT_ID",
+  GITHUB_CLIENT_ID: "Ov23liUPgKSzxybspxjj",
 };
