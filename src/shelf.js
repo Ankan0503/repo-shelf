@@ -317,7 +317,11 @@
       });
       if (!res.ok) return null;
       const data = await res.json();
-      return Array.isArray(data?.folders) ? data.folders.map(clean).filter(Boolean) : [];
+      return {
+        folders: Array.isArray(data?.folders) ? data.folders.map(clean).filter(Boolean) : [],
+        maxVisible:
+          data?.maxVisible !== undefined ? clampMaxVisible(data.maxVisible) : null
+      };
     } catch {
       return null;
     }
@@ -326,18 +330,24 @@
   async function loadFolders(owner, isOwner) {
     const remote = await loadRemoteFolders(owner);
     if (!isOwner) {
-      return remote || [];
+      return {
+        folders: remote?.folders || [],
+        maxVisible: remote?.maxVisible ?? null
+      };
     }
     const local = await loadLocalFolders(owner);
-    if (remote && remote.length > 0) {
+    if (remote && remote.folders.length > 0) {
       try {
-        await chrome.storage.local.set({ [storeKey(owner)]: remote });
+        await chrome.storage.local.set({ [storeKey(owner)]: remote.folders });
       } catch {
         /* ignore local cache write errors */
       }
       return remote;
     }
-    return local;
+    return {
+      folders: local,
+      maxVisible: remote?.maxVisible ?? null
+    };
   }
 
   async function publishFolders() {
@@ -350,7 +360,7 @@
           "Content-Type": "application/json",
           Authorization: `Bearer ${state.auth.token}`,
         },
-        body: JSON.stringify({ folders: state.folders }),
+        body: JSON.stringify({ folders: state.folders, maxVisible: state.maxVisible }),
       });
       if (res.status === 401) {
         state.auth = null;
@@ -424,6 +434,7 @@
     // Same shape generate_projects.py reads: the folder's name doubles as its tag.
     return {
       owner: state.owner,
+      maxVisible: state.maxVisible,
       folders: state.folders.map((f) => {
         const o = { name: f.name, tags: [f.name] };
         if (f.add.length) o.repos = [...f.add];
@@ -972,9 +983,17 @@
       const next = clampMaxVisible(e.target.value);
       state.maxVisible = next;
       e.target.value = String(next);
-      await savePrefs();
+      const prevFlash = state.flash;
       render();
       applyFilter(false);
+      await savePrefs();
+      if (canPublish()) {
+        const pub = await publishFolders();
+        if (!pub.ok && !pub.skipped) {
+          state.flash = pub.error;
+          if (state.flash !== prevFlash) render();
+        }
+      }
     });
 
     side.querySelectorAll(".shelf-item").forEach((b) =>
@@ -1118,7 +1137,7 @@
       const viewer = auth?.login || pageUser();
       const isOwner = Boolean(viewer && viewer.toLowerCase() === owner.toLowerCase());
 
-      const [topicMap, folders, prefs] = await Promise.all([
+      const [topicMap, loaded, prefs] = await Promise.all([
         loadTopics(owner),
         loadFolders(owner, isOwner),
         loadPrefs()
@@ -1126,13 +1145,15 @@
       applyRepoMeta(repos, topicMap);
 
       const same = state.owner === owner;
+      const effectiveMaxVisible =
+        loaded.maxVisible !== null ? loaded.maxVisible : isOwner ? prefs.maxVisible : DEFAULT_PREFS.maxVisible;
       state = {
         ...state,
         owner,
         auth,
         repos,
-        folders,
-        maxVisible: prefs.maxVisible,
+        folders: loaded.folders,
+        maxVisible: effectiveMaxVisible,
         sortMode: prefs.sortMode,
         degraded: !topicMap,
         editing: isOwner && same ? state.editing : false,

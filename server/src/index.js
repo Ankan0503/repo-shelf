@@ -9,6 +9,13 @@
 
 const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const NAME_MAX = 50;
+const DEFAULT_MAX_VISIBLE = 5;
+
+function clampMaxVisible(n) {
+  const num = Number(n);
+  if (!Number.isFinite(num)) return DEFAULT_MAX_VISIBLE;
+  return Math.max(1, Math.min(50, Math.round(num)));
+}
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -116,6 +123,7 @@ async function handleGetFolders(owner, env) {
     {
       owner,
       folders: Array.isArray(stored?.folders) ? stored.folders : [],
+      maxVisible: clampMaxVisible(stored?.maxVisible),
       updatedAt: stored?.updatedAt || null,
     },
     200,
@@ -153,13 +161,21 @@ async function handlePutFolders(owner, request, env) {
     return json({ error: "Invalid folders payload" }, 400);
   }
 
+  const key = `folders:${owner.toLowerCase()}`;
+  const existing = body?.maxVisible === undefined ? await env.SHELF_KV.get(key, "json") : null;
+  const maxVisible =
+    body?.maxVisible !== undefined
+      ? clampMaxVisible(body.maxVisible)
+      : clampMaxVisible(existing?.maxVisible);
+
   const record = {
     owner: user.login,
     folders,
+    maxVisible,
     updatedAt: new Date().toISOString(),
   };
 
-  await env.SHELF_KV.put(`folders:${owner.toLowerCase()}`, JSON.stringify(record));
+  await env.SHELF_KV.put(key, JSON.stringify(record));
   return json({ ok: true, ...record });
 }
 
