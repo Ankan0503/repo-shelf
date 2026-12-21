@@ -178,8 +178,67 @@
     });
   }
 
+  const PREFS_KEY = "shelf:prefs";
+  const DEFAULT_PREFS = { maxVisible: 5, sortFolders: true };
+
+  function clampMaxVisible(n) {
+    const num = Number(n);
+    if (!Number.isFinite(num)) return DEFAULT_PREFS.maxVisible;
+    return Math.max(1, Math.min(50, Math.round(num)));
+  }
+
+  async function loadPrefs() {
+    try {
+      const got = await chrome.storage.local.get(PREFS_KEY);
+      const p = got[PREFS_KEY] || {};
+      return {
+        maxVisible: clampMaxVisible(p.maxVisible),
+        sortFolders: typeof p.sortFolders === "boolean" ? p.sortFolders : DEFAULT_PREFS.sortFolders
+      };
+    } catch {
+      return { ...DEFAULT_PREFS };
+    }
+  }
+
+  async function savePrefs() {
+    try {
+      await chrome.storage.local.set({
+        [PREFS_KEY]: { maxVisible: state.maxVisible, sortFolders: state.sortFolders }
+      });
+    } catch {
+      /* ignore storage errors */
+    }
+  }
+
   const sortByRecent = (list) =>
     [...list].sort((a, b) => b.updatedAt - a.updatedAt || a.idx - b.idx);
+
+  function orderedFolders(query = "") {
+    const q = query.trim().toLowerCase();
+    const mapped = state.folders.map((fo, i) => {
+      const items = members(i);
+      const raw = q ? items.filter((r) => r.lower.includes(q)) : items;
+      const filtered = state.sortFolders ? sortByRecent(raw) : [...raw].sort((a, b) => a.idx - b.idx);
+      const latestUpdate = filtered.reduce((max, r) => (r.updatedAt > max ? r.updatedAt : max), 0);
+      return { fo, i, key: `folder:${fo.name}`, name: fo.name, filtered, latestUpdate };
+    });
+    if (state.sortFolders) {
+      mapped.sort((a, b) => b.latestUpdate - a.latestUpdate || a.i - b.i);
+    }
+    return mapped;
+  }
+
+  function applyScrollCap(el, itemCount, rowHeight, gap = 0) {
+    if (!el) return;
+    if (itemCount > state.maxVisible) {
+      el.classList.add("is-scroll");
+      const cap = state.maxVisible * rowHeight + Math.max(0, state.maxVisible - 1) * gap;
+      el.style.maxHeight = `${cap}px`;
+    } else {
+      el.classList.remove("is-scroll");
+      el.style.removeProperty("max-height");
+    }
+  }
 
   // -------------------------------------------------------------- storage ---
 
@@ -360,7 +419,9 @@
     error: "",
     syncing: false,
     loggingIn: false,
-    expanded: new Set()
+    expanded: new Set(),
+    maxVisible: DEFAULT_PREFS.maxVisible,
+    sortFolders: DEFAULT_PREFS.sortFolders
   };
 
   const ICON_CHEVRON =
@@ -399,25 +460,9 @@
     }
 
     const q = state.search.trim().toLowerCase();
-    const visibleGroups = state.folders
-      .map((fo, i) => {
-        const items = members(i);
-        const filtered = sortByRecent(q ? items.filter((r) => r.lower.includes(q)) : items);
-        const latestUpdate = filtered.reduce((max, r) => (r.updatedAt > max ? r.updatedAt : max), 0);
-        return {
-          key: `folder:${fo.name}`,
-          name: fo.name,
-          origIdx: i,
-          filtered,
-          latestUpdate
-        };
-      })
-      .filter((g) => !q || g.filtered.length > 0)
-      .sort((a, b) => b.latestUpdate - a.latestUpdate || a.origIdx - b.origIdx);
-
-    const looseRepos = sortByRecent(
-      q ? unsorted().filter((r) => r.lower.includes(q)) : unsorted()
-    );
+    const visibleGroups = orderedFolders(q).filter((g) => !q || g.filtered.length > 0);
+    const rawLoose = q ? unsorted().filter((r) => r.lower.includes(q)) : unsorted();
+    const looseRepos = state.sortFolders ? sortByRecent(rawLoose) : [...rawLoose].sort((a, b) => a.idx - b.idx);
 
     tree.innerHTML = "";
 
@@ -429,58 +474,69 @@
       return;
     }
 
-    visibleGroups.forEach((g) => {
-      const isOpen = Boolean(q) || state.expanded.has(g.key);
-      const privCount = g.filtered.filter((r) => r.isPrivate).length;
-      const lockHtml = privCount
-        ? `<i title="${privCount} private — invisible to anyone else">${privCount}🔒</i>`
-        : "";
+    if (visibleGroups.length) {
+      const scrollWrap = document.createElement("div");
+      scrollWrap.className = "shelf-folders-scroll";
 
-      const section = document.createElement("section");
-      section.className = `shelf-folder${isOpen ? " is-open" : ""}`;
+      visibleGroups.forEach((g) => {
+        const isOpen = Boolean(q) || state.expanded.has(g.key);
+        const privCount = g.filtered.filter((r) => r.isPrivate).length;
+        const lockHtml = privCount
+          ? `<i title="${privCount} private — invisible to anyone else">${privCount}🔒</i>`
+          : "";
 
-      const head = document.createElement("button");
-      head.type = "button";
-      head.className = "shelf-folder-head";
-      head.setAttribute("aria-expanded", String(isOpen));
-      head.innerHTML =
-        ICON_CHEVRON +
-        (isOpen ? ICON_FOLDER_OPEN : ICON_FOLDER_CLOSED) +
-        `<span class="shelf-folder-name">${esc(g.name)}</span>` +
-        `<span class="shelf-folder-count">${lockHtml}${g.filtered.length}</span>`;
+        const section = document.createElement("section");
+        section.className = `shelf-folder${isOpen ? " is-open" : ""}`;
 
-      head.addEventListener("click", () => {
-        if (state.expanded.has(g.key)) state.expanded.delete(g.key);
-        else state.expanded.add(g.key);
-        renderFolderTree();
+        const head = document.createElement("button");
+        head.type = "button";
+        head.className = "shelf-folder-head";
+        head.setAttribute("aria-expanded", String(isOpen));
+        head.innerHTML =
+          ICON_CHEVRON +
+          (isOpen ? ICON_FOLDER_OPEN : ICON_FOLDER_CLOSED) +
+          `<span class="shelf-folder-name">${esc(g.name)}</span>` +
+          `<span class="shelf-folder-count">${lockHtml}${g.filtered.length}</span>`;
+
+        head.addEventListener("click", () => {
+          if (state.expanded.has(g.key)) state.expanded.delete(g.key);
+          else state.expanded.add(g.key);
+          renderFolderTree();
+        });
+
+        section.appendChild(head);
+
+        if (isOpen) {
+          const body = document.createElement("div");
+          body.className = "shelf-folder-body";
+          if (!g.filtered.length) {
+            const msg = document.createElement("p");
+            msg.className = "shelf-folder-empty";
+            msg.textContent = "No repositories in this folder.";
+            body.appendChild(msg);
+          } else {
+            const list = document.createElement("ul");
+            list.className = "shelf-folder-list";
+            g.filtered.forEach((r) => {
+              const clone = r.el.cloneNode(true);
+              clone.querySelector(".shelf-tick")?.remove();
+              clone.style.removeProperty("display");
+              list.appendChild(clone);
+            });
+            body.appendChild(list);
+          }
+          section.appendChild(body);
+        }
+
+        scrollWrap.appendChild(section);
       });
 
-      section.appendChild(head);
+      tree.appendChild(scrollWrap);
 
-      if (isOpen) {
-        const body = document.createElement("div");
-        body.className = "shelf-folder-body";
-        if (!g.filtered.length) {
-          const msg = document.createElement("p");
-          msg.className = "shelf-folder-empty";
-          msg.textContent = "No repositories in this folder.";
-          body.appendChild(msg);
-        } else {
-          const list = document.createElement("ul");
-          list.className = "shelf-folder-list";
-          g.filtered.forEach((r) => {
-            const clone = r.el.cloneNode(true);
-            clone.querySelector(".shelf-tick")?.remove();
-            clone.style.removeProperty("display");
-            list.appendChild(clone);
-          });
-          body.appendChild(list);
-        }
-        section.appendChild(body);
-      }
-
-      tree.appendChild(section);
-    });
+      const firstHead = scrollWrap.querySelector(".shelf-folder-head");
+      const rowH = (firstHead ? firstHead.offsetHeight : 42) + 2;
+      applyScrollCap(scrollWrap, visibleGroups.length, rowH, 8);
+    }
 
     if (looseRepos.length) {
       const looseList = document.createElement("ul");
@@ -520,7 +576,9 @@
   function arrange(f) {
     const ul = state.repos[0]?.el.parentElement;
     if (!ul) return;
-    const ordered = sortByRecent(state.repos);
+    const ordered = state.sortFolders
+      ? sortByRecent(state.repos)
+      : [...state.repos].sort((a, b) => a.idx - b.idx);
     const list = f
       ? [...ordered.filter((r) => isMember(f, r)), ...ordered.filter((r) => !isMember(f, r))]
       : ordered;
@@ -596,11 +654,17 @@
     const ownerView = isOwnerView();
     const configured = Boolean(apiBase());
     const published = canPublish();
+    const sortedFolders = orderedFolders();
 
     side.innerHTML = `
       <div class="shelf-head">
         <span>Folders${ownerView ? "" : ` <small class="shelf-owner">by @${esc(state.owner)}</small>`}</span>
         <span class="shelf-btns">
+          <button class="shelf-mode${state.sortFolders ? " is-on" : ""}" data-sort title="${
+            state.sortFolders
+              ? "Sorting folders by most recent update — click to turn off"
+              : "Folder sorting is off — click to sort by most recent update"
+          }">sort: ${state.sortFolders ? "on" : "off"}</button>
           <button class="shelf-mode" data-sync title="Fetch repo topics again, so newly added topics are matched"${
             state.syncing ? " disabled" : ""
           }>${state.syncing ? "syncing…" : "sync"}</button>
@@ -611,7 +675,15 @@
              value="${esc(state.search)}" aria-label="Search repositories">
       <ul class="shelf-list">
         ${row("all", "All repositories", state.repos, false)}
-        ${state.folders.map((fo, i) => row(String(i), fo.name, members(i), true)).join("")}
+      </ul>
+      ${
+        sortedFolders.length
+          ? `<ul class="shelf-list shelf-list-folders">
+               ${sortedFolders.map(({ fo, i }) => row(String(i), fo.name, members(i), true)).join("")}
+             </ul>`
+          : ""
+      }
+      <ul class="shelf-list">
         ${row("unsorted", "Unsorted", unsorted(), false)}
       </ul>
       ${
@@ -631,6 +703,17 @@
                <button>Add</button>
              </form>
              ${state.error ? `<p class="shelf-err">${esc(state.error)}</p>` : ""}
+             <div class="shelf-prefs">
+               <label class="shelf-pref">
+                 <span>Visible folders</span>
+                 <input type="number" data-max-visible min="1" max="50" value="${state.maxVisible}"
+                        aria-label="Visible folders before scrolling">
+               </label>
+               <label class="shelf-pref">
+                 <input type="checkbox" data-sort-check${state.sortFolders ? " checked" : ""}>
+                 <span>Sort folders by recent update</span>
+               </label>
+             </div>
              <p class="shelf-note">${
                f
                  ? `Every repository is listed, those in <b>${esc(f.name)}</b> first. ` +
@@ -662,6 +745,36 @@
           : ""
       }
       ${state.flash ? `<p class="shelf-flash">${esc(state.flash)}</p>` : ""}`;
+
+    const folderListEl = side.querySelector(".shelf-list-folders");
+    if (folderListEl) {
+      const firstRow = folderListEl.querySelector("li");
+      const rowH = firstRow ? firstRow.offsetHeight : 28;
+      applyScrollCap(folderListEl, sortedFolders.length, rowH, 0);
+    }
+
+    side.querySelector("[data-sort]").addEventListener("click", async () => {
+      state.sortFolders = !state.sortFolders;
+      await savePrefs();
+      render();
+      applyFilter(true);
+    });
+
+    side.querySelector("[data-sort-check]")?.addEventListener("change", async (e) => {
+      state.sortFolders = Boolean(e.target.checked);
+      await savePrefs();
+      render();
+      applyFilter(true);
+    });
+
+    side.querySelector("[data-max-visible]")?.addEventListener("change", async (e) => {
+      const next = clampMaxVisible(e.target.value);
+      state.maxVisible = next;
+      e.target.value = String(next);
+      await savePrefs();
+      render();
+      applyFilter(false);
+    });
 
     side.querySelectorAll(".shelf-item").forEach((b) =>
       b.addEventListener("click", () => {
@@ -804,7 +917,11 @@
       const viewer = auth?.login || pageUser();
       const isOwner = Boolean(viewer && viewer.toLowerCase() === owner.toLowerCase());
 
-      const [topicMap, folders] = await Promise.all([loadTopics(owner), loadFolders(owner, isOwner)]);
+      const [topicMap, folders, prefs] = await Promise.all([
+        loadTopics(owner),
+        loadFolders(owner, isOwner),
+        loadPrefs()
+      ]);
       applyRepoMeta(repos, topicMap);
 
       const same = state.owner === owner;
@@ -814,6 +931,8 @@
         auth,
         repos,
         folders,
+        maxVisible: prefs.maxVisible,
+        sortFolders: prefs.sortFolders,
         degraded: !topicMap,
         editing: isOwner && same ? state.editing : false,
         active: same ? state.active : "all",

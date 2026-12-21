@@ -262,6 +262,46 @@ label.shelf-tick .shelf-auto {
   opacity: 0.6;
   cursor: default;
 }
+#shelf-side .shelf-mode.is-on {
+  border-color: var(--borderColor-accent-emphasis, var(--color-accent-emphasis, #0969da));
+  color: var(--fgColor-accent, var(--color-accent-fg, #0969da));
+}
+#shelf-side .shelf-list-folders.is-scroll {
+  overflow-y: auto;
+  padding-right: 4px;
+}
+#shelf-side .shelf-prefs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--borderColor-default, var(--color-border-default, #d1d9e0));
+  background: var(--bgColor-default, var(--color-canvas-default, #ffffff));
+  font-size: 11px;
+  color: var(--fgColor-muted, var(--color-fg-muted, #59636e));
+}
+#shelf-side .shelf-pref {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+#shelf-side .shelf-pref input[type="number"] {
+  width: 56px;
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 11px;
+  border-radius: 4px;
+  border: 1px solid var(--borderColor-default, var(--color-border-default, #d1d9e0));
+  background: var(--bgColor-muted, var(--color-canvas-subtle, #f6f8fa));
+  color: var(--fgColor-default, var(--color-fg-default, #1f2328));
+}
+#shelf-side .shelf-pref input[type="checkbox"] {
+  margin: 0;
+}
 #shelf-side .shelf-owner {
   font-weight: 400;
   text-transform: none;
@@ -278,7 +318,19 @@ label.shelf-tick .shelf-auto {
   gap: 8px;
 }
 
+#shelf-tree .shelf-folders-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#shelf-tree .shelf-folders-scroll.is-scroll {
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
 #shelf-tree .shelf-folder {
+  flex-shrink: 0;
   border: 1px solid var(--borderColor-default, var(--color-border-default, #d1d9e0));
   border-radius: 6px;
   background: var(--bgColor-default, var(--color-canvas-default, #ffffff));
