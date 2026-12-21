@@ -43,8 +43,15 @@
   padding: 0;
 }
 
+#shelf-side .shelf-list li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 #shelf-side .shelf-item {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -105,6 +112,7 @@
 }
 
 #shelf-side .shelf-x {
+  flex-shrink: 0;
   border: 0;
   background: transparent;
   cursor: pointer;
