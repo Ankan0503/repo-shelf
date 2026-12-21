@@ -338,8 +338,127 @@
     flash: "",
     error: "",
     syncing: false,
-    loggingIn: false
+    loggingIn: false,
+    expanded: new Set()
   };
+
+  const ICON_CHEVRON =
+    '<svg class="shelf-chevron" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">' +
+    '<path d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"/></svg>';
+  const ICON_FOLDER_CLOSED =
+    '<svg class="shelf-dir" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">' +
+    '<path d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z"/></svg>';
+  const ICON_FOLDER_OPEN =
+    '<svg class="shelf-dir" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">' +
+    '<path d="M.513 1.513A1.75 1.75 0 0 1 1.75 1h3.5c.55 0 1.07.26 1.4.7l.9 1.2a.25.25 0 0 0 .2.1H13a1 1 0 0 1 1 1v.5H2.75a.75.75 0 0 0 0 1.5h11.978a1 1 0 0 1 .994 1.117L15 13.25A1.75 1.75 0 0 1 13.25 15H1.75A1.75 1.75 0 0 1 0 13.25V2.75c0-.464.184-.91.513-1.237Z"/></svg>';
+
+  // Render collapsible folder rows below the top bar when browsing "All repositories".
+  // Original repo <li> nodes stay intact inside the hidden <ul> so edit mode,
+  // single-folder filtering, and multi-folder membership all keep working cleanly.
+  function renderFolderTree() {
+    const ul = state.repos[0]?.el.parentElement;
+    if (!ul) return;
+
+    const showTree = !state.editing && state.active === "all" && state.folders.length > 0;
+    const existing = document.getElementById("shelf-tree");
+
+    if (!showTree) {
+      existing?.remove();
+      ul.style.removeProperty("display");
+      return;
+    }
+
+    ul.style.setProperty("display", "none", "important");
+
+    let tree = existing;
+    if (!tree) {
+      tree = document.createElement("div");
+      tree.id = "shelf-tree";
+      ul.parentElement.insertBefore(tree, ul);
+    }
+
+    const q = state.search.trim().toLowerCase();
+    const groups = state.folders.map((fo, i) => ({
+      key: `folder:${fo.name}`,
+      name: fo.name,
+      items: members(i),
+      isUnsorted: false
+    }));
+    const un = unsorted();
+    if (un.length) {
+      groups.push({ key: "__unsorted__", name: "Unsorted", items: un, isUnsorted: true });
+    }
+
+    const visibleGroups = groups
+      .map((g) => ({
+        ...g,
+        filtered: q ? g.items.filter((r) => r.lower.includes(q)) : g.items
+      }))
+      .filter((g) => !q || g.filtered.length > 0);
+
+    tree.innerHTML = "";
+
+    if (!visibleGroups.length) {
+      const empty = document.createElement("p");
+      empty.className = "shelf-tree-empty";
+      empty.textContent = "No matching repositories.";
+      tree.appendChild(empty);
+      return;
+    }
+
+    visibleGroups.forEach((g) => {
+      const isOpen = Boolean(q) || state.expanded.has(g.key);
+      const privCount = g.filtered.filter((r) => r.isPrivate).length;
+      const lockHtml = privCount
+        ? `<i title="${privCount} private — invisible to anyone else">${privCount}🔒</i>`
+        : "";
+
+      const section = document.createElement("section");
+      section.className = `shelf-folder${isOpen ? " is-open" : ""}${g.isUnsorted ? " is-unsorted" : ""}`;
+
+      const head = document.createElement("button");
+      head.type = "button";
+      head.className = "shelf-folder-head";
+      head.setAttribute("aria-expanded", String(isOpen));
+      head.innerHTML =
+        ICON_CHEVRON +
+        (isOpen ? ICON_FOLDER_OPEN : ICON_FOLDER_CLOSED) +
+        `<span class="shelf-folder-name">${esc(g.name)}</span>` +
+        `<span class="shelf-folder-count">${lockHtml}${g.filtered.length}</span>`;
+
+      head.addEventListener("click", () => {
+        if (state.expanded.has(g.key)) state.expanded.delete(g.key);
+        else state.expanded.add(g.key);
+        renderFolderTree();
+      });
+
+      section.appendChild(head);
+
+      if (isOpen) {
+        const body = document.createElement("div");
+        body.className = "shelf-folder-body";
+        if (!g.filtered.length) {
+          const msg = document.createElement("p");
+          msg.className = "shelf-folder-empty";
+          msg.textContent = "No repositories in this folder.";
+          body.appendChild(msg);
+        } else {
+          const list = document.createElement("ul");
+          list.className = "shelf-folder-list";
+          g.filtered.forEach((r) => {
+            const clone = r.el.cloneNode(true);
+            clone.querySelector(".shelf-tick")?.remove();
+            clone.style.removeProperty("display");
+            list.appendChild(clone);
+          });
+          body.appendChild(list);
+        }
+        section.appendChild(body);
+      }
+
+      tree.appendChild(section);
+    });
+  }
 
   // While a folder is being edited every repo is listed, because the ticks
   // live on the rows and a new folder has no members to show. Browsing shows
@@ -357,6 +476,7 @@
     });
     if (rearrange) arrange(f);
     renderRowControls();
+    renderFolderTree();
   }
 
   // Members of the folder being edited go to the top so they are quick to
@@ -635,6 +755,7 @@
     const owner = profileOwner();
     if (!owner) {
       document.getElementById("shelf-side")?.remove();
+      document.getElementById("shelf-tree")?.remove();
       return;
     }
     if (booting) return;
@@ -666,6 +787,7 @@
         editing: isOwner && same ? state.editing : false,
         active: same ? state.active : "all",
         search: same ? state.search : "",
+        expanded: same ? state.expanded : new Set(),
         flash: "",
         error: ""
       };

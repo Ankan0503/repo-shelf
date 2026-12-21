@@ -269,3 +269,111 @@ label.shelf-tick .shelf-auto {
   font-size: 11px;
   opacity: 0.75;
 }
+
+/* --- collapsible folder tree --------------------------------------------- */
+
+#shelf-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#shelf-tree .shelf-folder {
+  border: 1px solid var(--borderColor-default, var(--color-border-default, #d1d9e0));
+  border-radius: 6px;
+  background: var(--bgColor-default, var(--color-canvas-default, #ffffff));
+  overflow: hidden;
+}
+
+#shelf-tree .shelf-folder-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 0;
+  background: var(--bgColor-muted, var(--color-canvas-subtle, #f6f8fa));
+  color: var(--fgColor-default, var(--color-fg-default, #1f2328));
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+#shelf-tree .shelf-folder-head:hover {
+  background: var(--bgColor-neutral-muted, var(--color-neutral-muted, #eaeef2));
+}
+
+#shelf-tree .shelf-chevron {
+  flex-shrink: 0;
+  color: var(--fgColor-muted, var(--color-fg-muted, #59636e));
+  transition: transform 0.15s ease;
+}
+
+#shelf-tree .shelf-folder.is-open .shelf-chevron {
+  transform: rotate(90deg);
+}
+
+#shelf-tree .shelf-dir {
+  flex-shrink: 0;
+  color: var(--fgColor-accent, var(--color-accent-fg, #0969da));
+}
+
+#shelf-tree .shelf-folder.is-unsorted .shelf-dir {
+  color: var(--fgColor-muted, var(--color-fg-muted, #59636e));
+}
+
+#shelf-tree .shelf-folder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#shelf-tree .shelf-folder-count {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 8px;
+  border-radius: 999px;
+  color: var(--fgColor-muted, var(--color-fg-muted, #59636e));
+  background: var(--bgColor-neutral-muted, var(--color-neutral-muted, #eaeef2));
+}
+
+#shelf-tree .shelf-folder-count i {
+  font-style: normal;
+  opacity: 0.85;
+}
+
+#shelf-tree .shelf-folder-body {
+  border-top: 1px solid var(--borderColor-default, var(--color-border-default, #d1d9e0));
+  padding-left: 16px;
+}
+
+#shelf-tree .shelf-folder-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+#shelf-tree .shelf-folder-list > li {
+  padding-right: 14px;
+}
+
+#shelf-tree .shelf-folder-list > li:last-child {
+  border-bottom: 0 !important;
+}
+
+#shelf-tree .shelf-folder-empty,
+#shelf-tree .shelf-tree-empty {
+  margin: 0;
+  padding: 12px 14px;
+  font-size: 13px;
+  color: var(--fgColor-muted, var(--color-fg-muted, #59636e));
+}
